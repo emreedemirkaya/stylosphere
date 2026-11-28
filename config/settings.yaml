@@ -4,7 +4,16 @@ country_code: "TR"
 timezone: "Europe/Istanbul"
 notify_time: "08:00"
 default_style: "gunluk"
-schedule:
-  weekday: "gunluk"
-  weekend: "gunluk"
+
+# Sabah bildirimi: her gün aynı paket (hafta içi/hafta sonu fark etmez)
+daily_bundle:
+  - style: "spor"
+    count: 2
+  - style: "resmi"
+    count: 2
+
 history_days: 7
+
+# Şehir aramada sorun olursa aşağıdaki iki satırın başındaki # işaretini kaldır.
+latitude: 40.97
+longitude: 27.95
