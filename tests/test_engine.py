@@ -102,3 +102,25 @@ def test_gemini_invalid_ids_fall_back_to_rules():
 def test_gemini_valid_choice_is_used():
     o = run("gunluk", make_weather(20), client=GoodClient())[0]
     assert o.source == "gemini" and o.explanation == "Güzel kombin."
+
+def test_cold_formal_style_uses_sporty_coat_with_warning():
+    o = run("sik_davet", make_weather(3))[0]
+    assert "parka" in o.item_ids
+    assert any("mont" in m.lower() for m in o.warnings)
+
+
+def test_sport_windy_without_windbreaker_warns():
+    items = [i for i in wardrobe() if i.id != "wind"]
+    o = run("spor", make_weather(15, wind=45), items=items)[0]
+    assert any("rüzgarlık" in m for m in o.warnings)
+
+def test_rules_fallback_avoids_gemini_pick_core():
+    # GoodClient tek kombin döndürür; ikincisini kural motoru tamamlar ve farklı üst/alt seçmeli
+    outs = run("gunluk", make_weather(20), client=GoodClient(), count=2)
+    assert [o.source for o in outs] == ["gemini", "rules"]
+    by_id = {i.id: i for i in wardrobe()}
+
+    def core(o):
+        return {i for i in o.item_ids if by_id[i].category in ("ust", "alt")}
+
+    assert core(outs[0]) != core(outs[1])

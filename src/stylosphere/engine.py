@@ -1,3 +1,9 @@
+"""Kombin motoru.
+
+Akış: hava -> ihtiyaçlar (compute_needs) -> tarza göre parça havuzu (_pool/_slot)
+      -> tüm kombinleri üret ve puanla (_score) -> son 7 günü ele
+      -> Gemini aday listesinden seçer (geçersizse) -> yedek kural motoru.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -168,26 +174,42 @@ def _outer(items, needs: Needs, key, style, warnings, tiers) -> list[Item | None
     primary = needs.outer
     other = "ceket" if primary == "mont" else "mont"
     pool, level = _pool(items, primary, key, style)
+    switched = False
     if level == 3:                                  # asıl kategori yok: yakın kategoriye bak
         pool, level = _pool(items, other, key, style)
+        switched = True
         if primary == "mont":
             pool = [i for i in pool if i.warmth >= 4]
         elif needs.temp >= 14:
             pool = []
-        if pool:
-            warnings.append(f"{CATEGORY_LABELS[primary]} yok; {other} ile idare ettim.")
-    elif level:
+    elif level and not needs.outer_optional:
         warnings.append(_level_warning(style, CATEGORY_LABELS[primary], level))
+    for i in pool:
+        tiers[i.id] = level
+
+    spare: list[Item] = []
+    if switched and primary == "mont":
+        # Hava soğuksa tarza tam uymasa da eldeki montu kullan (puanı düşük kalır)
+        spare = [i for i in items if i.category == "mont"]
+        for i in spare:
+            tiers[i.id] = 2
+        pool = pool + spare
+
     if not pool:
         if needs.outer_optional:
             if needs.rain:
                 warnings.append("Yağmur ihtimali var ama yağmurluk/rüzgarlık yok; şemsiye almayı unutma.")
+            elif needs.windy:
+                warnings.append("Rüzgarlı ama rüzgarlığın yok; ince bir rüzgarlık eklemen iyi olur.")
         else:
             warnings.append(f"Hava {needs.feels:.0f}°C ama {POSSESSIVE[primary]} yok, "
                             f"{primary} eklemeni öneririm.")
         return [None]
-    for i in pool:
-        tiers[i.id] = level
+    if spare:
+        warnings.append(f"Montun {style.name.lower()} tarzına tam uymuyor ama hava soğuk, onunla idare ettim; "
+                        f"tarza uygun bir mont/palto eklersen iyi olur.")
+    elif switched:
+        warnings.append(f"{CATEGORY_LABELS[primary]} yok; {other} ile idare ettim.")
     return pool + ([None] if needs.outer_optional else [])
 
 
@@ -248,14 +270,17 @@ def _score(items: list[Item], tiers: dict, needs: Needs, key: str,
         s += 1.5
     if outer and needs.outer == "ceket" and outer.warmth >= 5:
         s -= 3                                        # 10-18°C'de kışlık mont fazla
+    if outer and needs.outer == "mont" and outer.category == "mont":
+        s += 3                                        # soğukta gerçek mont tercih edilir
     return s
 
 
-def _diverse(pool: list[Combo], n: int, penalty: float) -> list[Combo]:
-    """En yüksek puanlıları seçer; aynı üst/alt parçayı tekrar kullanana ceza verir."""
-    rest, chosen = list(pool), []
+def _diverse(pool: list[Combo], n: int, penalty: float, already=()) -> list[Combo]:
+    """En yüksek puanlıları seçer; aynı üst/alt parçayı tekrar kullanana ceza verir.
+    already: daha önce seçilmiş kombinler (bunlarla da çeşitlilik aranır)."""
+    rest, chosen, base = list(pool), [], list(already)
     while rest and len(chosen) < n:
-        best = max(rest, key=lambda c: c.score - penalty * sum(len(c.core & ch.core) for ch in chosen))
+        best = max(rest, key=lambda c: c.score - penalty * sum(len(c.core & ch.core) for ch in base + chosen))
         chosen.append(best)
         rest.remove(best)
     return chosen
@@ -324,7 +349,11 @@ Mevcut uyarılar: {'; '.join(warnings) or 'yok'}
 
 Aşağıdaki aday kombinlerden {count} tanesini seç. Seçtiğin kombinler birbirinden farklı olsun (mümkünse farklı üst ve alt).
 ÇOK ÖNEMLİ: Yalnızca aday satırlarındaki ID'leri kullan; bir adayın ID'lerini birebir aynen yaz, parça ekleme, çıkarma veya uydurma yapma.
-Her kombin için: item_ids (seçilen adayın tüm ID'leri), explanation (2-3 cümle, neden uyumlu), tips (1-2 adet, bu tarza özel kısa püf noktası).
+Her kombin için: item_ids (seçilen adayın tüm ID'leri), explanation (2-3 cümle: renk/silüet uyumu ve havaya uygunluk), tips (1-2 adet).
+Yazım kuralları:
+- Açıklamada yalnızca kombindeki parçaları an, parça türünü ve rengini aday satırlarındaki gibi yaz.
+- Püf noktası bu tarza özel pratik bir ipucu olsun (katman çıkarma zamanı, ayakkabı-kemer uyumu, giyiş şekli, renk dengesi gibi). Parçayı övme, "rahat/güzel seçim" gibi genel cümle yazma.
+- Birden fazla kombin seçtiysen açıklamalar ve püf noktaları birbirinden farklı olsun.
 
 Adaylar:
 """ + "\n".join(lines)
@@ -336,6 +365,9 @@ Adaylar:
         if ids in by_ids and ids not in seen:                    # ID doğrulama
             seen.add(ids)
             out.append((by_ids[ids], o.explanation.strip(), [t.strip() for t in o.tips][:2]))
+    if len(out) < count:
+        print(f"  Gemini {count} kombin yerine {len(out)} geçerli kombin döndürdü; "
+              f"kalanı kural motoru tamamlayacak.")
     return out[:count]
 
 
@@ -431,7 +463,8 @@ def generate_outfits(items: list[Item], style_key: str, styles: dict[str, Style]
             print(f"  Gemini kullanılamadı, yedek motor devrede: {e}")
     if len(picks) < count:
         taken = {p[0].ids for p in picks}
-        for c in _diverse([c for c in pool if c.ids not in taken], count - len(picks), 3.0):
+        for c in _diverse([c for c in pool if c.ids not in taken], count - len(picks), 3.0,
+                          already=[p[0] for p in picks]):
             picks.append((c, "", [], "rules"))
 
     outfits = []
@@ -440,6 +473,12 @@ def generate_outfits(items: list[Item], style_key: str, styles: dict[str, Style]
         shoe = next((i for i in c.items if i.category == "ayakkabi"), None)
         if needs.rain and shoe and not shoe.waterproof:
             local.append("Yağmur var ama su geçirmez ayakkabın yok; su birikintilerine dikkat.")
+        outer_item = next((i for i in c.items if i.category in ("ceket", "mont")), None)
+        if needs.outer_optional and not outer_item and not any("rüzgarlık" in m for m in local):
+            local.append("Rüzgar/yağmur var; ince bir rüzgarlık eklemen iyi olur.")
+        if needs.outer_optional and outer_item and style_key not in outer_item.styles:
+            local.append(f"{style.name} için etiketli dış katmanın yok; "
+                         f"{outer_item.color} {outer_item.type} ile idare ettim.")
         outfits.append(Outfit(
             style=style_key, style_name=style.name, city=w.city, weather_text=w.text(),
             item_ids=[i.id for i in c.items],
