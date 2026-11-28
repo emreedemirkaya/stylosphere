@@ -9,7 +9,7 @@ default_style: "gunluk"
 daily_bundle:
   - style: "spor"
     count: 2
-  - style: "resmi"
+  - style: "yari_resmi"
     count: 2
 
 history_days: 7

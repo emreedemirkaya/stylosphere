@@ -1,10 +1,11 @@
-
 styles:
   gunluk:
     name: "Günlük"
     enabled: true
     description: "Rahat, şehir içi günlük kullanım"
     formality: [1, 2]
+    requires: {ust: 2, alt: 2, ayakkabi: 1}
+    recommended: {mont: 1}
     rules:
       - "Rahat ve sade parçalar seç"
       - "Spor ayakkabı veya sneaker uygun"
@@ -14,6 +15,8 @@ styles:
     description: "Fitness, antrenman"
     formality: [1, 1]
     feels_warmer_by: [5, 8]   # hareketle ısınma payı (°C)
+    requires: {ust: 2, alt: 2, ayakkabi: 1}
+    recommended: {ceket: 1}
     rules:
       - "Nefes alan, teknik kumaş"
       - "Spor ayakkabı, hareket özgürlüğü"
@@ -25,6 +28,8 @@ styles:
     enabled: true
     description: "Resmi ile günlük arası (smart casual)"
     formality: [2, 4]
+    requires: {ust: 2, alt: 2, ayakkabi: 1}
+    recommended: {ceket: 1, aksesuar: 1}
     rules:
       - "Polo/triko/gömlek + chino veya kumaş pantolon"
       - "Temiz sneaker veya loafer"
@@ -34,6 +39,8 @@ styles:
     enabled: true
     description: "Toplantı, önemli görüşme"
     formality: [4, 5]
+    requires: {ust: 2, alt: 2, ayakkabi: 1}
+    recommended: {ceket: 1, aksesuar: 1}
     rules:
       - "Gömlek, klasik pantolon, blazer veya palto"
       - "Klasik ayakkabı, kemer-ayakkabı uyumu"
@@ -44,6 +51,8 @@ styles:
     enabled: true
     description: "Akşam yemeği, buluşma, özel anlar"
     formality: [3, 5]
+    requires: {ust: 2, alt: 2, ayakkabi: 1}
+    recommended: {ceket: 1, aksesuar: 1}
     rules:
       - "Daha cesur silüet"
       - "Tek bir güçlü vurgu parçası"
@@ -52,6 +61,7 @@ styles:
     enabled: false
     description: "Yürüyüş, kamp, doğa"
     formality: [1, 2]
+    requires: {ust: 2, alt: 2, ayakkabi: 1, mont: 1}
     rules:
       - "Fonksiyonel, katmanlı, su geçirmez"
       - "Sağlam ayakkabı"
