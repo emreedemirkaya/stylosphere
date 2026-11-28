@@ -1,0 +1,10 @@
+google-genai
+python-telegram-bot[job-queue]
+httpx
+pillow
+pillow-heif
+pydantic
+pyyaml
+python-dotenv
+pytest
+rembg[cpu]

@@ -1,0 +1,57 @@
+
+styles:
+  gunluk:
+    name: "Günlük"
+    enabled: true
+    description: "Rahat, şehir içi günlük kullanım"
+    formality: [1, 2]
+    rules:
+      - "Rahat ve sade parçalar seç"
+      - "Spor ayakkabı veya sneaker uygun"
+  spor:
+    name: "Spor"
+    enabled: true
+    description: "Fitness, antrenman"
+    formality: [1, 1]
+    feels_warmer_by: [5, 8]   # hareketle ısınma payı (°C)
+    rules:
+      - "Nefes alan, teknik kumaş"
+      - "Spor ayakkabı, hareket özgürlüğü"
+      - "Soğukta çıkarılabilir katman ekle"
+      - "Yağmur/rüzgarda rüzgarlık öner"
+      - "Resmi parça (gömlek, klasik ayakkabı vb.) kullanma"
+  yari_resmi:
+    name: "Yarı resmi"
+    enabled: true
+    description: "Resmi ile günlük arası (smart casual)"
+    formality: [2, 4]
+    rules:
+      - "Polo/triko/gömlek + chino veya kumaş pantolon"
+      - "Temiz sneaker veya loafer"
+      - "Kontrollü karışıma izin var"
+  resmi:
+    name: "Resmi"
+    enabled: true
+    description: "Toplantı, önemli görüşme"
+    formality: [4, 5]
+    rules:
+      - "Gömlek, klasik pantolon, blazer veya palto"
+      - "Klasik ayakkabı, kemer-ayakkabı uyumu"
+      - "Sade ve az renkli palet"
+      - "Eşofman ve spor ayakkabı kullanma"
+  sik_davet:
+    name: "Şık / Davet"
+    enabled: true
+    description: "Akşam yemeği, buluşma, özel anlar"
+    formality: [3, 5]
+    rules:
+      - "Daha cesur silüet"
+      - "Tek bir güçlü vurgu parçası"
+  outdoor:
+    name: "Outdoor"
+    enabled: false
+    description: "Yürüyüş, kamp, doğa"
+    formality: [1, 2]
+    rules:
+      - "Fonksiyonel, katmanlı, su geçirmez"
+      - "Sağlam ayakkabı"

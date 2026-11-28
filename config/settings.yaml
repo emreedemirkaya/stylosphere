@@ -1,0 +1,10 @@
+city: "Marmaraereğlisi"
+region: "Tekirdağ"
+country_code: "TR"
+timezone: "Europe/Istanbul"
+notify_time: "08:00"
+default_style: "gunluk"
+schedule:
+  weekday: "gunluk"
+  weekend: "gunluk"
+history_days: 7
