@@ -22,6 +22,7 @@ from stylosphere.weather import WeatherSummary
 
 CACHE_FILE = ROOT / "data" / "outfit_cache.json"
 SHORTLIST_SIZE = 8                      # Gemini'ye gösterilecek aday sayısı
+TRANSIT_BELOW = 12                      # bu hissedilen sıcaklığın altında toplu taşıma ipucu verilir
 PATTERNED = {"cizgili", "kareli", "desenli"}
 NEUTRAL_WORDS = ("siyah", "beyaz", "gri", "antrasit", "lacivert", "ekru", "bej",
                  "kahverengi", "krem", "mavi")
@@ -53,6 +54,8 @@ class Needs(BaseModel):
     windy: bool = False
     sun: bool = False
     layer: bool = False         # gün içi fark büyük: çıkarılabilir katman
+    transit: bool = False       # soğukta toplu taşıma: terlemeye karşı ipucu
+    rain_when: str = ""         # örn. "14:00–17:00" (yağış beklenen saatler)
 
 
 class Outfit(BaseModel):
@@ -92,7 +95,12 @@ class Combo:
 
 
 # ---------------------------------------------------------------- hava ihtiyaçları
-def compute_needs(w: WeatherSummary, style: Style) -> Needs:
+def _when(needs: Needs) -> str:
+    """Uyarılarda kullanılan saat bilgisi: ' (14:00–17:00 arası)' ya da boş metin."""
+    return f" ({needs.rain_when} arası)" if needs.rain_when else ""
+
+
+def compute_needs(w: WeatherSummary, style: Style, transit: bool = False) -> Needs:
     t = w.feels_avg
     if style.feels_warmer_by:                       # sporda hareketle ısınma payı
         t += sum(style.feels_warmer_by) / len(style.feels_warmer_by)
@@ -111,7 +119,9 @@ def compute_needs(w: WeatherSummary, style: Style) -> Needs:
         outer, optional = "ceket", True             # yağmurluk/rüzgarlık: isteğe bağlı katman
     return Needs(temp=t, feels=w.feels_avg, top_max_warmth=tmax, bottom_max_warmth=bmax,
                  top_target=target, outer=outer, outer_optional=optional, warm_accessory=t < 5,
-                 rain=w.rain_expected, windy=w.windy, sun=w.high_uv, layer=w.needs_removable_layer)
+                 rain=w.rain_expected, windy=w.windy, sun=w.high_uv, layer=w.needs_removable_layer,
+                 transit=bool(transit and style.transit_tips and w.feels_avg < TRANSIT_BELOW),
+                 rain_when=w.rain_window_text)
 
 
 # ---------------------------------------------------------------- parça havuzu
@@ -189,16 +199,19 @@ def _outer(items, needs: Needs, key, style, warnings, tiers) -> list[Item | None
 
     spare: list[Item] = []
     if switched and primary == "mont":
-        # Hava soğuksa tarza tam uymasa da eldeki montu kullan (puanı düşük kalır)
+        # Hava soğuksa tarza tam uymasa da eldeki montu kullan.
+        # Gerçek mont varsa ince ceketler aday listesinden çıkarılır.
         spare = [i for i in items if i.category == "mont"]
         for i in spare:
             tiers[i.id] = 2
-        pool = pool + spare
+        if spare:
+            pool = list(spare)
 
     if not pool:
         if needs.outer_optional:
             if needs.rain:
-                warnings.append("Yağmur ihtimali var ama yağmurluk/rüzgarlık yok; şemsiye almayı unutma.")
+                warnings.append(f"Yağmur bekleniyor{_when(needs)} ama yağmurluk/rüzgarlık yok; "
+                                f"şemsiye almayı unutma.")
             elif needs.windy:
                 warnings.append("Rüzgarlı ama rüzgarlığın yok; ince bir rüzgarlık eklemen iyi olur.")
         else:
@@ -272,6 +285,8 @@ def _score(items: list[Item], tiers: dict, needs: Needs, key: str,
         s -= 3                                        # 10-18°C'de kışlık mont fazla
     if outer and needs.outer == "mont" and outer.category == "mont":
         s += 3                                        # soğukta gerçek mont tercih edilir
+    if needs.transit and top and top.warmth >= 4:
+        s -= 1                                        # toplu taşımada kalın üst terletir
     return s
 
 
@@ -304,12 +319,26 @@ def _fallback_explanation(style: Style, items: list[Item], w: WeatherSummary, ne
 
 def _fallback_tips(key: str, items: list[Item], w: WeatherSummary, needs: Needs, style: Style) -> list[str]:
     tips = []
-    if style.feels_warmer_by and any(i.category in ("ceket", "mont") for i in items):
+    has_outer = any(i.category in ("ceket", "mont") for i in items)
+    has_beanie = any(i.category == "aksesuar" for i in items)
+    if needs.transit:
+        if has_outer:
+            tips.append("Toplu taşımada içerisi sıcak olur: binmeden fermuarı aç, "
+                        "binince dış katmanı çıkarıp kolunda taşı, inince tekrar giy.")
+        elif has_beanie:
+            tips.append("Toplu taşımada içerisi sıcak olur: binince bereni çıkar, inince tekrar tak.")
+        else:
+            tips.append("Toplu taşımada içerisi sıcak olur: durakta beklerken üstüne giydiğin katmanı "
+                        "binince çıkar.")
+    if style.feels_warmer_by and has_outer:
         tips.append("Isınınca dış katmanı çıkarıp belinde taşıyabilirsin.")
     elif key in STYLE_TIPS:
         tips.append(STYLE_TIPS[key])
     if w.rain_expected:
-        tips.append("Yağmur ihtimali var, yanına şemsiye al.")
+        if needs.rain_when:
+            tips.append(f"{needs.rain_when} arası yağmur bekleniyor, yanına şemsiye al.")
+        else:
+            tips.append("Yağmur bekleniyor, yanına şemsiye al.")
     elif w.high_uv:
         tips.append("UV yüksek, güneş gözlüğü ve şapka iyi olur.")
     elif w.windy:
@@ -339,12 +368,22 @@ def _gemini_pick(client, style: Style, w: WeatherSummary, needs: Needs, shortlis
         desc = "; ".join(f"{CATEGORY_LABELS[i.category]}: {i.id} ({_name(i)}, {i.fit})" for i in c.items)
         lines.append(f"K{n}: {desc}")
     rules = "\n".join(f"- {r}" for r in style.rules)
+    transit_note = ("Kullanıcı toplu taşıma kullanıyor ve soğukta kalın giyinince içeride terliyor; "
+                    "tips içinden biri buna yönelik olsun (binmeden fermuarı açma, binince dış katmanı "
+                    "veya bereyi çıkarma, altta ince katman giyme gibi)." if needs.transit else "")
+    rain_note = ""
+    if needs.rain:
+        when = f"{needs.rain_when} arası " if needs.rain_when else ""
+        rain_note = (f"Yağmur {when}bekleniyor; mümkünse tips içinden biri bu saatlere "
+                     f"ve şemsiyeye değinsin.")
     prompt = f"""Sen samimi, kısa konuşan bir erkek stilistisin. Türkçe yaz.
 Tarz: {style.name} - {style.description}
 Tarz kuralları:
 {rules}
 Hava: {w.text()}
-Not: etkin sıcaklık {needs.temp:.0f}°C. {'Yağmur var. ' if needs.rain else ''}{'Rüzgarlı. ' if needs.windy else ''}{'UV yüksek. ' if needs.sun else ''}{'Gün içi fark büyük, çıkarılabilir katman iyi olur. ' if needs.layer else ''}
+Not: etkin sıcaklık {needs.temp:.0f}°C. {'Rüzgarlı. ' if needs.windy else ''}{'UV yüksek. ' if needs.sun else ''}{'Gün içi fark büyük, çıkarılabilir katman iyi olur. ' if needs.layer else ''}
+{rain_note}
+{transit_note}
 Mevcut uyarılar: {'; '.join(warnings) or 'yok'}
 
 Aşağıdaki aday kombinlerden {count} tanesini seç. Seçtiğin kombinler birbirinden farklı olsun (mümkünse farklı üst ve alt).
@@ -378,10 +417,10 @@ def _wardrobe_hash(items: list[Item]) -> str:
     return hashlib.md5(raw.encode()).hexdigest()
 
 
-def _cache_key(items, style_key, count, w, exclude, avoid_ids, today) -> str:
+def _cache_key(items, style_key, count, w, exclude, avoid_ids, today, transit=False) -> str:
     raw = json.dumps([today.isoformat(), style_key, count, round(w.feels_avg), w.rain_expected,
-                      w.windy, w.high_uv, _wardrobe_hash(items),
-                      sorted(sorted(e) for e in exclude), sorted(avoid_ids)], ensure_ascii=False)
+                      w.windy, w.high_uv, w.rain_window_text, _wardrobe_hash(items),
+                      sorted(sorted(e) for e in exclude), sorted(avoid_ids), transit], ensure_ascii=False)
     return hashlib.md5(raw.encode()).hexdigest()
 
 
@@ -402,19 +441,22 @@ def _cache_save(cache: dict) -> None:
 def generate_outfits(items: list[Item], style_key: str, styles: dict[str, Style], w: WeatherSummary,
                      count: int = 1, client=None, history: History | None = None,
                      exclude=(), avoid_ids=(), today: date | None = None,
-                     history_days: int = 7, use_cache: bool = True) -> list[Outfit]:
+                     history_days: int = 7, use_cache: bool = True,
+                     transit: bool = False) -> list[Outfit]:
     """Bir tarz için `count` farklı kombin üretir.
     exclude: tekrar önerilmeyecek kombinler (örn. /alternatif için önceki kombin; ID listeleri)
-    avoid_ids: bugünkü başka kombinlerde kullanılan parçalar (hafif ceza)."""
+    avoid_ids: bugünkü başka kombinlerde kullanılan parçalar (hafif ceza)
+    transit: soğukta toplu taşıma ipucu eklensin mi (settings.yaml > public_transport;
+             tarzın transit_tips ayarı false ise yine eklenmez)."""
     today = today or date.today()
     style = styles[style_key]
-    needs = compute_needs(w, style)
+    needs = compute_needs(w, style, transit)
     exclude = [frozenset(e) for e in exclude]
     avoid_ids = set(avoid_ids)
 
     cache_key = None
     if client and use_cache:
-        cache_key = _cache_key(items, style_key, count, w, exclude, avoid_ids, today)
+        cache_key = _cache_key(items, style_key, count, w, exclude, avoid_ids, today, needs.transit)
         hit = _cache_load(today).get(cache_key)
         if hit:
             return [Outfit(**o) for o in hit["outfits"]]
@@ -472,7 +514,7 @@ def generate_outfits(items: list[Item], style_key: str, styles: dict[str, Style]
         local = list(warnings)
         shoe = next((i for i in c.items if i.category == "ayakkabi"), None)
         if needs.rain and shoe and not shoe.waterproof:
-            local.append("Yağmur var ama su geçirmez ayakkabın yok; su birikintilerine dikkat.")
+            local.append(f"Yağmur var{_when(needs)} ama su geçirmez ayakkabın yok; su birikintilerine dikkat.")
         outer_item = next((i for i in c.items if i.category in ("ceket", "mont")), None)
         if needs.outer_optional and not outer_item and not any("rüzgarlık" in m for m in local):
             local.append("Rüzgar/yağmur var; ince bir rüzgarlık eklemen iyi olur.")
@@ -494,14 +536,15 @@ def generate_outfits(items: list[Item], style_key: str, styles: dict[str, Style]
 
 
 def generate_daily_bundle(items, styles, bundle, w, client=None, history=None,
-                          today=None, use_cache=True) -> list[Outfit]:
+                          today=None, use_cache=True, transit=False) -> list[Outfit]:
     """Sabah paketi (settings.yaml > daily_bundle): her tarz için tek Gemini çağrısı."""
     out, used = [], set()
     for entry in bundle:
         if entry.style not in styles:
             continue
         outs = generate_outfits(items, entry.style, styles, w, count=entry.count, client=client,
-                                history=history, avoid_ids=used, today=today, use_cache=use_cache)
+                                history=history, avoid_ids=used, today=today, use_cache=use_cache,
+                                transit=transit)
         for o in outs:
             used.update(o.item_ids)
         out.extend(outs)

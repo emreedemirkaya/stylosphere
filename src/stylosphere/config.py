@@ -20,6 +20,7 @@ class Settings(BaseModel):
     default_style: str = "gunluk"
     daily_bundle: list[BundleItem] = []
     history_days: int = 7
+    public_transport: bool = False
     # İsteğe bağlı: şehir aramada sorun olursa koordinatı elle verebilirsin
     latitude: float | None = None
     longitude: float | None = None

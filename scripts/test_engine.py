@@ -40,7 +40,7 @@ def real_run(items, styles, settings):
                                 settings.timezone, settings.latitude, settings.longitude))
     print(w.text(), "\n")
     outs = generate_daily_bundle(items, styles, settings.daily_bundle, w, client=GeminiClient(),
-                                 history=History(path=None))
+                                 history=History(path=None), transit=settings.public_transport)
     for o in outs:
         print("-" * 60)
         print(render_text(o, items))

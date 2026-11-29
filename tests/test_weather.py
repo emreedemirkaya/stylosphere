@@ -75,3 +75,19 @@ def test_search_places_prefers_region():
 
     places = asyncio.run(run())
     assert places[0].admin1 == "Tekirdağ"
+
+def test_rain_hours_window_and_text():
+    raw = make_raw(12)
+    probs = [0] * 24
+    for h in (14, 15, 16, 20):
+        probs[h] = 60
+    raw["hourly"]["precipitation_probability"] = probs
+    w = build_summary(raw, "Test")
+    assert w.rain_expected
+    assert w.rain_window_text == "14:00–17:00, 20:00–21:00"
+    assert "14:00–17:00" in w.text()
+
+
+def test_light_rain_chance_counts_but_low_does_not():
+    assert build_summary(make_raw(12, prob=30), "Test").rain_expected
+    assert not build_summary(make_raw(12, prob=20), "Test").rain_expected

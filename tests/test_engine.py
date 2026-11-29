@@ -124,3 +124,29 @@ def test_rules_fallback_avoids_gemini_pick_core():
         return {i for i in o.item_ids if by_id[i].category in ("ust", "alt")}
 
     assert core(outs[0]) != core(outs[1])
+
+def test_transit_tip_when_cold():
+    o = run("gunluk", make_weather(3), transit=True)[0]
+    assert any("toplu taşıma" in t.lower() for t in o.tips)
+
+
+def test_no_transit_tip_when_off_or_warm():
+    off = run("gunluk", make_weather(3))[0]
+    warm = run("gunluk", make_weather(20), transit=True)[0]
+    assert not any("toplu taşıma" in t.lower() for t in off.tips + warm.tips)
+
+def test_cold_formal_never_picks_thin_jacket_when_coat_exists():
+    outs = run("yari_resmi", make_weather(1), count=2)
+    by_id = {i.id: i for i in wardrobe()}
+    for o in outs:
+        assert "parka" in o.item_ids
+        assert not any(by_id[i].category == "ceket" for i in o.item_ids)
+
+def test_no_transit_tip_for_sport():
+    o = run("spor", make_weather(3), transit=True)[0]
+    assert not any("toplu taşıma" in t.lower() for t in o.tips)
+
+
+def test_rain_warning_mentions_hours():
+    o = run("gunluk", make_weather(12, rain=True))[0]
+    assert any("08:00" in m for m in o.warnings)

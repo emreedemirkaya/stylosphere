@@ -11,7 +11,7 @@ daily_bundle:
     count: 2
   - style: "yari_resmi"
     count: 2
-
+public_transport: true
 history_days: 7
 
 # Şehir aramada sorun olursa aşağıdaki iki satırın başındaki # işaretini kaldır.

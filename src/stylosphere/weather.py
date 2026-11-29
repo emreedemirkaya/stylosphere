@@ -1,4 +1,5 @@
-"""
+"""Open-Meteo ile hava durumu (key gerekmez).
+
 Akış: şehir adı -> koordinat (geocoding) -> günlük/saatlik tahmin -> WeatherSummary.
 build_summary() saf bir fonksiyondur (ağ kullanmaz), bu yüzden kolay test edilir.
 """
@@ -14,9 +15,11 @@ from pydantic import BaseModel
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 
-# Eşikler (stil motoru da bunları kullanacak)
-RAIN_PROB_THRESHOLD = 40      # % yağış ihtimali
-RAIN_MM_THRESHOLD = 0.5       # mm toplam yağış
+# Eşikler (stil motoru da bunları kullanır)
+RAIN_PROB_THRESHOLD = 30      # % gün içi en yüksek yağış ihtimali
+RAIN_MM_THRESHOLD = 0.2       # mm toplam yağış
+RAIN_HOUR_PROB = 30           # % bir saatin "yağışlı" sayılma eşiği
+RAIN_HOUR_MM = 0.1            # mm bir saatin "yağışlı" sayılma eşiği
 WIND_THRESHOLD_KMH = 30       # rüzgarlı sayılma sınırı
 UV_HIGH = 6                   # yüksek UV
 SWING_THRESHOLD = 8           # gün içi fark (°C): çıkarılabilir katman
@@ -40,6 +43,7 @@ class HourPoint(BaseModel):
     feels: float
     precip_prob: float
     wind: float
+    precip: float = 0.0       # mm
 
 
 class WeatherSummary(BaseModel):
@@ -61,8 +65,31 @@ class WeatherSummary(BaseModel):
     hourly: list[HourPoint]
 
     @property
+    def rain_hours(self) -> list[int]:
+        """Yağış beklenen saatler (08:00-22:00 penceresi içinde)."""
+        return [p.hour for p in self.hourly
+                if p.precip_prob >= RAIN_HOUR_PROB or p.precip >= RAIN_HOUR_MM]
+
+    @property
+    def rain_window_text(self) -> str:
+        """Örn. '14:00–17:00, 20:00–21:00'. Yağış yoksa boş metin."""
+        hours = self.rain_hours
+        if not hours:
+            return ""
+        ranges, start, prev = [], hours[0], hours[0]
+        for h in hours[1:]:
+            if h == prev + 1:
+                prev = h
+                continue
+            ranges.append((start, prev))
+            start = prev = h
+        ranges.append((start, prev))
+        return ", ".join(f"{a:02d}:00–{b + 1:02d}:00" for a, b in ranges)
+
+    @property
     def rain_expected(self) -> bool:
-        return self.precip_prob_max >= RAIN_PROB_THRESHOLD or self.precip_total_mm >= RAIN_MM_THRESHOLD
+        return (bool(self.rain_hours) or self.precip_prob_max >= RAIN_PROB_THRESHOLD
+                or self.precip_total_mm >= RAIN_MM_THRESHOLD)
 
     @property
     def windy(self) -> bool:
@@ -82,7 +109,10 @@ class WeatherSummary(BaseModel):
             f"gün içi hissedilen {self.feels_min:.0f}–{self.feels_max:.0f}°C",
         ]
         if self.rain_expected:
-            parts.append(f"yağış ihtimali %{self.precip_prob_max:.0f} ({self.precip_total_mm:.1f} mm)")
+            when = self.rain_window_text
+            where = f"{when} arası " if when else ""
+            parts.append(f"yağış {where}bekleniyor (ihtimal %{self.precip_prob_max:.0f}, "
+                         f"{self.precip_total_mm:.1f} mm)")
         if self.windy:
             parts.append(f"rüzgar {self.wind_max:.0f} km/s")
         if self.high_uv:
@@ -206,7 +236,8 @@ def build_summary(raw: dict, city: str, window: tuple[int, int] = (8, 22)) -> We
         HourPoint(hour=int(h["time"][i][11:13]), temp=h["temperature_2m"][i],
                   feels=h["apparent_temperature"][i],
                   precip_prob=h["precipitation_probability"][i] or 0,
-                  wind=h["wind_speed_10m"][i] or 0)
+                  wind=h["wind_speed_10m"][i] or 0,
+                  precip=h["precipitation"][i] or 0)
         for i in idx
         if h["temperature_2m"][i] is not None and h["apparent_temperature"][i] is not None
     ]

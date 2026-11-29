@@ -15,6 +15,7 @@ styles:
     description: "Fitness, antrenman"
     formality: [1, 1]
     feels_warmer_by: [5, 8]   # hareketle ısınma payı (°C)
+    transit_tips: false       # spor salonuna toplu taşıma kullanılmıyor
     requires: {ust: 2, alt: 2, ayakkabi: 1}
     recommended: {ceket: 1}
     rules:
