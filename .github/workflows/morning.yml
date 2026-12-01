@@ -2,10 +2,10 @@ name: Sabah kombin bildirimi
 
 on:
   schedule:
-    # GitHub cron saati UTC'dir; Türkiye = UTC+3.
-    # DENEME: bildirim 14:10 (TR). İş akışı 20 dk önce (14:20 TR = 11:20 UTC) başlayıp hazırlanır, 14:10'a kadar bekler.
-    # GERÇEK KULLANIM için: cron "40 4 * * *" (07:40 TR) ve aşağıda TARGET_TIME "08:00".
-    - cron: "30 11 * * *"
+    # GitHub cron saati UTC'dir; Türkiye = UTC+3 (yaz/kış saati yok).
+    # İş akışı 07:40 TR'de (04:40 UTC) başlar, kombini hazırlar, 08:00'e kadar bekleyip gönderir.
+    # Saati değiştirmek için: hem cron'u (UTC) hem aşağıdaki TARGET_TIME'ı (TR saati) güncelle.
+    - cron: "40 4 * * *"
   workflow_dispatch:
     inputs:
       target_time:
@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 45
     env:
       TZ: Europe/Istanbul
-      TARGET_TIME: ${{ github.event_name == 'schedule' && '14:30' || inputs.target_time }}
+      TARGET_TIME: ${{ github.event_name == 'schedule' && '08:00' || inputs.target_time }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -8,6 +8,4 @@ wardrobe/*/*
 avatar/*
 !wardrobe/*/.gitkeep
 !avatar/.gitkeep
-.claude/
-CLAUDE.md
 .DS_Store
