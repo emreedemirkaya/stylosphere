@@ -289,6 +289,11 @@ def _score(items: list[Item], tiers: dict, needs: Needs, key: str,
         s -= 1                                        # toplu taşımada kalın üst terletir
     return s
 
+def _jitter(seed: str, key: str, items) -> float:
+    """Günün tohumuna bağlı küçük, deterministik puan oynaması (her gün farklı kombin için)."""
+    raw = f"{seed}|{key}|" + ",".join(sorted(i.id for i in items))
+    return int(hashlib.md5(raw.encode()).hexdigest()[:8], 16) / 0xFFFFFFFF * 2.0
+
 
 def _diverse(pool: list[Combo], n: int, penalty: float, already=()) -> list[Combo]:
     """En yüksek puanlıları seçer; aynı üst/alt parçayı tekrar kullanana ceza verir.
@@ -442,7 +447,7 @@ def generate_outfits(items: list[Item], style_key: str, styles: dict[str, Style]
                      count: int = 1, client=None, history: History | None = None,
                      exclude=(), avoid_ids=(), today: date | None = None,
                      history_days: int = 7, use_cache: bool = True,
-                     transit: bool = False) -> list[Outfit]:
+                     transit: bool = False, variety_seed: str | None = None) -> list[Outfit]:
     """Bir tarz için `count` farklı kombin üretir.
     exclude: tekrar önerilmeyecek kombinler (örn. /alternatif için önceki kombin; ID listeleri)
     avoid_ids: bugünkü başka kombinlerde kullanılan parçalar (hafif ceza)
@@ -474,7 +479,10 @@ def generate_outfits(items: list[Item], style_key: str, styles: dict[str, Style]
     for combo in itertools.product(tops or [None], bottoms or [None], shoes or [None], outers, accs):
         chosen = [x for x in combo if x]
         if chosen:
-            scored.append(Combo(chosen, _score(chosen, tiers, needs, style_key, counts, avoid_ids)))
+            score = _score(chosen, tiers, needs, style_key, counts, avoid_ids)
+            if variety_seed:
+                score += _jitter(variety_seed, style_key, chosen)
+            scored.append(Combo(chosen, score))
     scored.sort(key=lambda c: -c.score)
 
     if not scored:
@@ -536,7 +544,7 @@ def generate_outfits(items: list[Item], style_key: str, styles: dict[str, Style]
 
 
 def generate_daily_bundle(items, styles, bundle, w, client=None, history=None,
-                          today=None, use_cache=True, transit=False) -> list[Outfit]:
+                          today=None, use_cache=True, transit=False, variety_seed=None) -> list[Outfit]:
     """Sabah paketi (settings.yaml > daily_bundle): her tarz için tek Gemini çağrısı."""
     out, used = [], set()
     for entry in bundle:
@@ -544,7 +552,7 @@ def generate_daily_bundle(items, styles, bundle, w, client=None, history=None,
             continue
         outs = generate_outfits(items, entry.style, styles, w, count=entry.count, client=client,
                                 history=history, avoid_ids=used, today=today, use_cache=use_cache,
-                                transit=transit)
+                                transit=transit, variety_seed=variety_seed)
         for o in outs:
             used.update(o.item_ids)
         out.extend(outs)

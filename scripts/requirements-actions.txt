@@ -1,0 +1,6 @@
+google-genai
+httpx
+pillow
+pydantic
+pyyaml
+python-dotenv

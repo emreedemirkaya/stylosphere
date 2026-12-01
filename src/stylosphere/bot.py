@@ -209,7 +209,7 @@ async def morning_tick(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Her dakika çalışır; sabah paketinin gönderilme zamanı geldiyse gönderir."""
     bd = _bd(context)
     owner = bd.get("owner_id")
-    if not owner or bd.get("morning_running"):
+    if not owner or bd.get("morning_running") or not bd["settings"].morning_enabled:
         return
     settings, state = bd["settings"], bd["state"]
     now = datetime.now(ZoneInfo(settings.timezone))
@@ -437,9 +437,12 @@ async def post_init(app: Application) -> None:
     else:
         log.info("Sahip id: %s (yalnızca bu hesap komut verebilir)", app.bot_data["owner_id"])
         st, s = app.bot_data["state"], app.bot_data["settings"]
-        log.info("Sabah bildirimi: her gün %s (%s), en geç %s'e kadar gecikmeli gönderilir; son gönderim: %s",
-                 st.get("notify_time", s.notify_time), s.timezone, s.morning_late_until,
-                 st.get("last_sent", "hiç"))
+        if not s.morning_enabled:
+            log.info("Sabah bildirimi yerel botta kapalı (GitHub Actions gönderiyor); /sabah ile deneyebilirsin.")
+        else:
+            log.info("Sabah bildirimi: her gün %s (%s), en geç %s'e kadar gecikmeli gönderilir; son gönderim: %s",
+                     st.get("notify_time", s.notify_time), s.timezone, s.morning_late_until,
+                     st.get("last_sent", "hiç"))
 
 
 def setup_logging() -> None:

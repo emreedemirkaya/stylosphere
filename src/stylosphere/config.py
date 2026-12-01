@@ -22,6 +22,7 @@ class Settings(BaseModel):
     history_days: int = 7
     public_transport: bool = False
     morning_late_until: str = "22:00"
+    morning_enabled: bool = True
     # İsteğe bağlı: şehir aramada sorun olursa koordinatı elle verebilirsin
     latitude: float | None = None
     longitude: float | None = None

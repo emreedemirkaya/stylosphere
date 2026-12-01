@@ -1,0 +1,43 @@
+name: Sabah kombin bildirimi
+
+on:
+  schedule:
+    # GitHub cron saati UTC'dir; Türkiye = UTC+3.
+    # DENEME: bildirim 14:10 (TR). İş akışı 20 dk önce (14:20 TR = 11:20 UTC) başlayıp hazırlanır, 14:10'a kadar bekler.
+    # GERÇEK KULLANIM için: cron "40 4 * * *" (07:40 TR) ve aşağıda TARGET_TIME "08:00".
+    - cron: "20 11 * * *"
+  workflow_dispatch:
+    inputs:
+      target_time:
+        description: "Gönderim saati HH:MM (TR saati). Boş bırakırsan hemen gönderir."
+        required: false
+        default: ""
+
+concurrency:
+  group: morning
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TZ: Europe/Istanbul
+      TARGET_TIME: ${{ github.event_name == 'schedule' && '14:20' || inputs.target_time }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-actions.txt
+      - run: pip install -r requirements-actions.txt
+      - name: Sabah kombinini gönder
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_TEXT_MODEL: ${{ vars.GEMINI_TEXT_MODEL }}
+          GEMINI_TEXT_FALLBACKS: ${{ vars.GEMINI_TEXT_FALLBACKS }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_OWNER_ID: ${{ secrets.TELEGRAM_OWNER_ID }}
+          WARDROBE_JSON: ${{ secrets.WARDROBE_JSON }}
+        run: python scripts/morning_actions.py

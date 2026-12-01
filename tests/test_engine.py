@@ -150,3 +150,17 @@ def test_no_transit_tip_for_sport():
 def test_rain_warning_mentions_hours():
     o = run("gunluk", make_weather(12, rain=True))[0]
     assert any("08:00" in m for m in o.warnings)
+
+def test_variety_seed_is_deterministic_and_varies_by_day():
+    first = run("gunluk", make_weather(20), variety_seed="2026-12-01")[0].item_ids
+    again = run("gunluk", make_weather(20), variety_seed="2026-12-01")[0].item_ids
+    assert first == again
+    picks = {frozenset(run("gunluk", make_weather(20), variety_seed=f"2026-12-{d:02d}")[0].item_ids)
+             for d in range(1, 13)}
+    assert len(picks) > 1
+
+
+def test_no_variety_seed_keeps_old_behavior():
+    a = run("gunluk", make_weather(20))[0].item_ids
+    b = run("gunluk", make_weather(20))[0].item_ids
+    assert a == b
