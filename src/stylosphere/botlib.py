@@ -11,6 +11,7 @@ from stylosphere.wardrobe import CATEGORY_LABELS, Item, slugify, style_report
 CAPTION_LIMIT = 1000        # Telegram fotoğraf açıklaması en fazla 1024 karakter
 
 HELP_TEXT = """Komutlar:
+/sabah - sabah paketini şimdi gönder (deneme)
 /kombin [tarz] - anlık kombin (örn. /kombin spor)
 /alternatif [tarz] - aynı hava için farklı bir kombin
 /tarzlar - tarz listesi

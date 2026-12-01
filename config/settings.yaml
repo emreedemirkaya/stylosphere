@@ -12,6 +12,7 @@ daily_bundle:
   - style: "yari_resmi"
     count: 2
 public_transport: true
+morning_late_until: "22:00"
 history_days: 7
 
 # Şehir aramada sorun olursa aşağıdaki iki satırın başındaki # işaretini kaldır.

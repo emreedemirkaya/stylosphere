@@ -5,7 +5,9 @@ import logging
 import os
 import sys
 import time
+from datetime import datetime
 from functools import wraps
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -15,16 +17,18 @@ from stylosphere.botlib import (HELP_TEXT, format_caption, keyboard_layout, pars
                                 resolve_style, styles_text, wardrobe_text)
 from stylosphere.card import build_card, ensure_avatar_cutout, next_output_path
 from stylosphere.config import ROOT, load_settings
-from stylosphere.engine import generate_outfits
+from stylosphere.engine import Outfit, generate_daily_bundle, generate_outfits
 from stylosphere.gemini_client import GeminiClient
 from stylosphere.history import History
+from stylosphere.schedule import is_due, late_minutes
 from stylosphere.state import State
 from stylosphere.styles import load_styles
-from stylosphere.wardrobe import load_db, slugify
+from stylosphere.wardrobe import Item, load_db, slugify
 from stylosphere.weather import WeatherError, get_weather, search_places
 
 log = logging.getLogger("stylosphere.bot")
 WEATHER_TTL = 30 * 60           # saniye: hava durumu önbellek süresi
+TICK_SECONDS = 60               # sabah bildirimi kontrol aralığı
 ON_WORDS = {"ac", "acik", "on", "evet"}
 OFF_WORDS = {"kapat", "kapa", "kapali", "off", "hayir"}
 
@@ -45,7 +49,13 @@ def owner_only(fn):
     async def wrapper(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not is_owner(update, context):
             user = update.effective_user
-            log.warning("Yetkisiz erişim denemesi (kullanıcı id: %s)", user.id if user else "?")
+            owner = _bd(context).get("owner_id")
+            if owner is None:
+                log.warning("TELEGRAM_OWNER_ID tanımsız veya geçersiz; komut reddedildi (kullanıcı id: %s). "
+                            ".env değerini kontrol et.", user.id if user else "?")
+            else:
+                log.warning("Yetkisiz erişim denemesi (kullanıcı id: %s, sahip id: %s)",
+                            user.id if user else "?", owner)
             return None
         return await fn(update, context)
     return wrapper
@@ -59,6 +69,10 @@ def _markup(styles, current: str | None, worn: bool = False) -> InlineKeyboardMa
 def _default_style(bd: dict) -> str:
     key = bd["state"].get("default_style") or bd["settings"].default_style
     return key if key in bd["styles"] else next(iter(bd["styles"]))
+
+
+def _transit(bd: dict) -> bool:
+    return bool(bd["state"].get("public_transport", bd["settings"].public_transport))
 
 
 async def _resolve_or_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, fallback: str | None):
@@ -87,7 +101,31 @@ async def _weather(bd: dict):
     return w
 
 
-# ---------------------------------------------------------------- kombin akışı
+# ---------------------------------------------------------------- kombin gönderme
+async def send_outfit(context: ContextTypes.DEFAULT_TYPE, chat_id: int, outfit: Outfit,
+                      items: list[Item], style_key: str):
+    """Kartı çizer, fotoğraf + açıklama + butonlarla gönderir ve durumu kaydeder."""
+    bd = _bd(context)
+    styles, state, bot = bd["styles"], bd["state"], context.bot
+    card = None
+    try:
+        card = await asyncio.to_thread(build_card, outfit, items, next_output_path(style_key), bd.get("avatar"))
+    except Exception:
+        log.exception("Kart üretilemedi, yalnızca metin gönderilecek")
+    caption = format_caption(outfit, items)
+    markup = _markup(styles, style_key)
+    if card:
+        with open(card, "rb") as f:
+            msg = await bot.send_photo(chat_id, photo=f, caption=caption, reply_markup=markup)
+    else:
+        msg = await bot.send_message(chat_id, caption, reply_markup=markup)
+    state.add_shown(style_key, outfit.item_ids)
+    state.remember_message(msg.message_id, style_key, outfit.item_ids)
+    state.set("last_style", style_key)
+    log.info("Kombin gönderildi: %s (%s, kaynak: %s)", style_key, ",".join(outfit.item_ids), outfit.source)
+    return msg
+
+
 async def deliver(context: ContextTypes.DEFAULT_TYPE, chat_id: int, style_key: str) -> None:
     """hava -> tarz -> kombin -> kart -> mesaj. /kombin, /alternatif ve butonlar bunu kullanır."""
     bd = _bd(context)
@@ -106,7 +144,7 @@ async def deliver(context: ContextTypes.DEFAULT_TYPE, chat_id: int, style_key: s
                 await bot.send_message(chat_id, "Gardırobun boş görünüyor. Önce parçaları etiketlemen lazım.")
                 return
             shown = state.shown(style_key)
-            transit = bool(state.get("public_transport", settings.public_transport))
+            transit = _transit(bd)
             t0 = time.monotonic()
             outs = await asyncio.to_thread(lambda: generate_outfits(
                 items, style_key, styles, w, count=1, client=bd.get("client"), history=History(),
@@ -116,29 +154,83 @@ async def deliver(context: ContextTypes.DEFAULT_TYPE, chat_id: int, style_key: s
             if not outfit.item_ids:
                 await bot.send_message(chat_id, outfit.explanation)
                 return
-            card = None
-            try:
-                card = await asyncio.to_thread(build_card, outfit, items, next_output_path(style_key),
-                                               bd.get("avatar"))
-            except Exception:
-                log.exception("Kart üretilemedi, yalnızca metin gönderilecek")
-
-        caption = format_caption(outfit, items)
-        markup = _markup(styles, style_key)
-        if card:
-            with open(card, "rb") as f:
-                msg = await bot.send_photo(chat_id, photo=f, caption=caption, reply_markup=markup)
-        else:
-            msg = await bot.send_message(chat_id, caption, reply_markup=markup)
-        state.add_shown(style_key, outfit.item_ids)
-        state.remember_message(msg.message_id, style_key, outfit.item_ids)
-        state.set("last_style", style_key)
-        log.info("Kombin gönderildi: %s (%s, kaynak: %s)", style_key, ",".join(outfit.item_ids), outfit.source)
+        await send_outfit(context, chat_id, outfit, items, style_key)
     finally:
         try:
             await status.delete()
         except Exception:
             pass
+
+
+# ---------------------------------------------------------------- sabah paketi
+async def send_morning(context: ContextTypes.DEFAULT_TYPE, chat_id: int, late_min: int = 0,
+                       mark: bool = True) -> bool:
+    """daily_bundle'daki kombinleri gönderir. mark=True ise ilk başarılı gönderimde günü 'gönderildi' yazar."""
+    bd = _bd(context)
+    settings, styles, state = bd["settings"], bd["styles"], bd["state"]
+    today = datetime.now(ZoneInfo(settings.timezone)).date().isoformat()
+    async with bd["lock"]:
+        try:
+            w = await _weather(bd)
+        except WeatherError as e:
+            log.warning("Sabah bildirimi: hava durumu alınamadı (%s), sonra tekrar denenecek", e)
+            return False
+        items = await asyncio.to_thread(load_db)
+        if not items:
+            log.warning("Sabah bildirimi: gardırop boş")
+            return False
+        transit = _transit(bd)
+        t0 = time.monotonic()
+        outs = await asyncio.to_thread(lambda: generate_daily_bundle(
+            items, styles, settings.daily_bundle, w, client=bd.get("client"), history=History(),
+            transit=transit))
+        log.info("Sabah paketi %.1f sn'de üretildi (%d kombin)", time.monotonic() - t0, len(outs))
+    outs = [o for o in outs if o.item_ids]
+    if not outs:
+        log.warning("Sabah bildirimi: hiç kombin üretilemedi")
+        return False
+    greeting = "Günaydın! ☀️ Bugünün kombinleri geliyor."
+    if late_min >= 10:
+        greeting += f"\n(Bildirim saatim geçmişti, {late_min} dk gecikmeyle gönderiyorum.)"
+    await context.bot.send_message(chat_id, greeting)
+    sent = 0
+    for o in outs:
+        try:
+            await send_outfit(context, chat_id, o, items, o.style)
+            sent += 1
+            if mark and sent == 1:
+                state.set("last_sent", today)
+        except Exception:
+            log.exception("Sabah kombini gönderilemedi (%s)", o.style)
+    return sent > 0
+
+
+async def morning_tick(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Her dakika çalışır; sabah paketinin gönderilme zamanı geldiyse gönderir."""
+    bd = _bd(context)
+    owner = bd.get("owner_id")
+    if not owner or bd.get("morning_running"):
+        return
+    settings, state = bd["settings"], bd["state"]
+    now = datetime.now(ZoneInfo(settings.timezone))
+    notify = state.get("notify_time", settings.notify_time)
+    raw = state.get("last_attempt")
+    try:
+        last_attempt = datetime.fromisoformat(raw) if raw else None
+    except ValueError:
+        last_attempt = None
+    if not is_due(now, notify, state.get("last_sent"), settings.morning_late_until, last_attempt):
+        return
+    bd["morning_running"] = True
+    try:
+        state.set("last_attempt", now.isoformat())
+        log.info("Sabah bildirimi zamanı geldi (saat %s, %d dk gecikme)", notify, late_minutes(now, notify))
+        ok = await send_morning(context, owner, late_minutes(now, notify), mark=True)
+        log.info("Sabah bildirimi %s", "gönderildi" if ok else "gönderilemedi, 10 dk sonra tekrar denenecek")
+    except Exception:
+        log.exception("Sabah bildirimi hatası")
+    finally:
+        bd["morning_running"] = False
 
 
 # ---------------------------------------------------------------- komutlar
@@ -177,6 +269,27 @@ async def cmd_alternatif(update: Update, context: ContextTypes.DEFAULT_TYPE):
     key = await _resolve_or_reply(update, context, last if last in bd["styles"] else _default_style(bd))
     if key:
         await deliver(context, update.effective_chat.id, key)
+
+
+@owner_only
+async def cmd_sabah(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Sabah paketini hemen gönderir (deneme). Günlük gönderim kaydını etkilemez."""
+    bd = _bd(context)
+    if bd.get("morning_running"):
+        await update.message.reply_text("Sabah paketi şu an hazırlanıyor, biraz bekle.")
+        return
+    status = await update.message.reply_text("Sabah paketini hazırlıyorum…")
+    bd["morning_running"] = True
+    try:
+        ok = await send_morning(context, update.effective_chat.id, 0, mark=False)
+        if not ok:
+            await update.message.reply_text("Sabah paketini oluşturamadım, ayrıntı log dosyasında.")
+    finally:
+        bd["morning_running"] = False
+        try:
+            await status.delete()
+        except Exception:
+            pass
 
 
 @owner_only
@@ -237,7 +350,9 @@ async def cmd_saat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Saati HH:MM biçiminde yaz (örn. /saat 08:00).")
         return
     bd["state"].set("notify_time", t)
-    await update.message.reply_text(f"Sabah bildirim saati {t} olarak kaydedildi.")
+    await update.message.reply_text(
+        f"Sabah bildirim saati {t} olarak kaydedildi. Bildirim her gün bu saatte gelir "
+        f"(bugün zaten gönderildiyse yarından itibaren geçerli olur).")
 
 
 @owner_only
@@ -303,6 +418,7 @@ async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
 # ---------------------------------------------------------------- başlatma
 COMMANDS = [
     ("kombin", "Anlık kombin (/kombin spor)"), ("alternatif", "Aynı hava için başka kombin"),
+    ("sabah", "Sabah paketini şimdi gönder (deneme)"),
     ("tarzlar", "Tarz listesi"), ("tarz", "Varsayılan tarzı değiştir"), ("sehir", "Şehri değiştir"),
     ("saat", "Sabah bildirim saati"), ("toplutasima", "Toplu taşıma ipuçları aç/kapat"),
     ("gardirop", "Gardırop özeti ve eksikler"), ("yardim", "Komut listesi"),
@@ -318,6 +434,12 @@ async def post_init(app: Application) -> None:
         app.bot_data["avatar"] = None
     if app.bot_data.get("owner_id") is None:
         log.warning("TELEGRAM_OWNER_ID boş: KURULUM MODU. Bota /start yazıp chat ID'ni al, .env'ye ekle.")
+    else:
+        log.info("Sahip id: %s (yalnızca bu hesap komut verebilir)", app.bot_data["owner_id"])
+        st, s = app.bot_data["state"], app.bot_data["settings"]
+        log.info("Sabah bildirimi: her gün %s (%s), en geç %s'e kadar gecikmeli gönderilir; son gönderim: %s",
+                 st.get("notify_time", s.notify_time), s.timezone, s.morning_late_until,
+                 st.get("last_sent", "hiç"))
 
 
 def setup_logging() -> None:
@@ -326,7 +448,7 @@ def setup_logging() -> None:
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         handlers=[logging.StreamHandler(), logging.FileHandler(ROOT / "logs" / "stylosphere.log", encoding="utf-8")])
     # httpx isteklerin adresini (bot token'ı dahil) INFO seviyesinde yazar; log'a sızmasın diye kısıyoruz
-    for noisy in ("httpx", "httpcore"):
+    for noisy in ("httpx", "httpcore", "apscheduler"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
@@ -351,12 +473,15 @@ def main() -> None:
         settings=load_settings(), styles=load_styles(), state=State(),
         lock=asyncio.Lock(), client=_make_client())
     for name, fn in [("start", cmd_start), ("yardim", cmd_yardim), ("kombin", cmd_kombin),
-                     ("alternatif", cmd_alternatif), ("tarzlar", cmd_tarzlar), ("tarz", cmd_tarz),
-                     ("sehir", cmd_sehir), ("saat", cmd_saat), ("gardirop", cmd_gardirop),
-                     ("toplutasima", cmd_toplutasima)]:
+                     ("alternatif", cmd_alternatif), ("sabah", cmd_sabah), ("tarzlar", cmd_tarzlar),
+                     ("tarz", cmd_tarz), ("sehir", cmd_sehir), ("saat", cmd_saat),
+                     ("gardirop", cmd_gardirop), ("toplutasima", cmd_toplutasima)]:
         app.add_handler(CommandHandler(name, fn))
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_error_handler(on_error)
+    if app.job_queue is None:
+        sys.exit("JobQueue yok: pip install \"python-telegram-bot[job-queue]\" komutunu çalıştır.")
+    app.job_queue.run_repeating(morning_tick, interval=TICK_SECONDS, first=10, name="morning")
     log.info("Bot başlıyor (long polling)...")
     app.run_polling(drop_pending_updates=True)
 

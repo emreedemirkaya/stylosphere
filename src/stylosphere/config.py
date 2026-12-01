@@ -21,6 +21,7 @@ class Settings(BaseModel):
     daily_bundle: list[BundleItem] = []
     history_days: int = 7
     public_transport: bool = False
+    morning_late_until: str = "22:00"
     # İsteğe bağlı: şehir aramada sorun olursa koordinatı elle verebilirsin
     latitude: float | None = None
     longitude: float | None = None
