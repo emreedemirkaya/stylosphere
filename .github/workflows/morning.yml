@@ -5,7 +5,7 @@ on:
     # GitHub cron saati UTC'dir; Türkiye = UTC+3 (yaz/kış saati yok).
     # İş akışı 07:40 TR'de (04:40 UTC) başlar, kombini hazırlar, 08:00'e kadar bekleyip gönderir.
     # Saati değiştirmek için: hem cron'u (UTC) hem aşağıdaki TARGET_TIME'ı (TR saati) güncelle.
-    - cron: "40 4 * * *"
+    - cron: "40 9 * * *"
   workflow_dispatch:
     inputs:
       target_time:
